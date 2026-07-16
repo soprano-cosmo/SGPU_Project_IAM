@@ -44,9 +44,10 @@
             </div>
         </div>
 
-        <!-- Notes table (only visible when all filters are selected) -->
+        <!-- Notes container (only visible when all filters are selected) -->
         <div id="notes-container" class="bg-white rounded-xl shadow-lg overflow-hidden hidden" style="border: 1px solid #BED6E0;">
-            <div class="overflow-x-auto">
+            <!-- Desktop Table -->
+            <div class="overflow-x-auto hidden sm:block">
                 <table class="min-w-full divide-y" style="border-color: #BED6E0;">
                     <thead style="background-color: #003153;">
                         <tr>
@@ -64,6 +65,11 @@
                         <!-- Notes will be dynamically inserted here -->
                     </tbody>
                 </table>
+            </div>
+
+            <!-- Mobile Cards -->
+            <div id="notes-mobile-container" class="sm:hidden p-4 space-y-4">
+                <!-- Mobile cards will be dynamically inserted here -->
             </div>
         </div>
 
@@ -249,11 +255,14 @@
                 renderNotes(filteredNotes);
             });
 
-            // Render notes in table
+            // Render notes in table and mobile cards
             function renderNotes(notes) {
                 notesTbody.innerHTML = '';
+                const notesMobileContainer = document.getElementById('notes-mobile-container');
+                notesMobileContainer.innerHTML = '';
                 
                 if (notes.length === 0) {
+                    // Desktop: empty row
                     const tr = document.createElement('tr');
                     tr.innerHTML = `
                         <td colspan="8" class="px-6 py-8 text-center text-gray-500">
@@ -261,13 +270,21 @@
                         </td>
                     `;
                     notesTbody.appendChild(tr);
+                    
+                    // Mobile: empty message
+                    const emptyDiv = document.createElement('div');
+                    emptyDiv.className = 'text-center py-8 text-gray-500';
+                    emptyDiv.textContent = 'Aucune note trouvée.';
+                    notesMobileContainer.appendChild(emptyDiv);
+                    
                     return;
                 }
 
                 notes.forEach(note => {
-                    const tr = document.createElement('tr');
                     const isLowNote = note.valeur < 10;
                     
+                    // Desktop row
+                    const tr = document.createElement('tr');
                     tr.innerHTML = `
                         <td class="px-6 py-4 whitespace-nowrap font-medium" style="color: #003153;">
                             ${note.etudiant.name}
@@ -300,6 +317,37 @@
                         </td>
                     `;
                     notesTbody.appendChild(tr);
+
+                    // Mobile card
+                    const mobileCard = document.createElement('div');
+                    mobileCard.className = 'p-4 rounded-lg border';
+                    mobileCard.style.borderColor = '#BED6E0';
+                    mobileCard.innerHTML = `
+                        <div class="flex justify-between items-start mb-2">
+                            <h4 class="font-semibold" style="color: #003153;">${note.etudiant.name}</h4>
+                            <span class="px-3 py-1 rounded-full text-sm font-semibold" style="background-color: ${isLowNote ? '#fee2e2' : '#d1fae5'}; color: ${isLowNote ? '#dc2626' : '#059669'};">
+                                ${note.valeur}
+                            </span>
+                        </div>
+                        <p class="text-sm text-gray-700 mb-1">
+                            <span class="font-medium">Matière:</span> ${note.matiere?.libelle || 'Matière inconnue'}
+                        </p>
+                        <p class="text-sm text-gray-700 mb-1">
+                            <span class="font-medium">Type:</span> ${note.type}
+                        </p>
+                        <p class="text-sm text-gray-700 mb-3">
+                            <span class="font-medium">Professeur:</span> ${note.professeur?.name || 'Aucun professeur'}
+                        </p>
+                        <div class="flex gap-2">
+                            <button class="edit-btn px-3 py-1 rounded text-sm" style="background-color: #3B8AB1; color: white;" data-id="${note.id}">
+                                ✏️ Modifier
+                            </button>
+                            <button class="delete-btn px-3 py-1 rounded text-sm" style="background-color: #dc2626; color: white;" data-id="${note.id}">
+                                🗑️ Supprimer
+                            </button>
+                        </div>
+                    `;
+                    notesMobileContainer.appendChild(mobileCard);
                 });
 
                 // Attach event listeners to buttons

@@ -197,8 +197,9 @@
                     dateHeader.innerHTML = new Date(date).toLocaleDateString('fr-FR', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' });
                     dateSection.appendChild(dateHeader);
 
+                    // Desktop Table
                     const tableContainer = document.createElement('div');
-                    tableContainer.className = 'overflow-x-auto';
+                    tableContainer.className = 'overflow-x-auto hidden sm:block';
                     
                     const table = document.createElement('table');
                     table.className = 'min-w-full divide-y';
@@ -262,6 +263,49 @@
                     tableContainer.appendChild(table);
                     dateSection.appendChild(tableContainer);
 
+                    // Mobile Cards
+                    const mobileCardsContainer = document.createElement('div');
+                    mobileCardsContainer.className = 'sm:hidden p-4 space-y-4';
+                    
+                    presences.forEach(presence => {
+                        let statusClass = '';
+                        let statusText = '';
+                        
+                        if (presence.statut === 'present') {
+                            statusClass = 'bg-green-100 text-green-800';
+                            statusText = 'Présent';
+                        } else if (presence.statut === 'absent') {
+                            statusClass = 'bg-red-100 text-red-800';
+                            statusText = 'Absent';
+                        } else {
+                            statusClass = 'bg-yellow-100 text-yellow-800';
+                            statusText = 'Retard';
+                        }
+
+                        const mobileCard = document.createElement('div');
+                        mobileCard.className = 'p-4 rounded-lg border';
+                        mobileCard.style.borderColor = '#BED6E0';
+                        mobileCard.innerHTML = `
+                            <div class="flex justify-between items-start mb-2">
+                                <h4 class="font-semibold" style="color: #003153;">${presence.etudiant.name}</h4>
+                                <span class="px-3 py-1 rounded-full text-sm font-semibold ${statusClass}">${statusText}</span>
+                            </div>
+                            <p class="text-sm text-gray-700 mb-3">
+                                <span class="font-medium">Professeur:</span> ${presence.professeur.name}
+                            </p>
+                            <div class="flex gap-2">
+                                <button class="edit-btn px-3 py-1 rounded text-sm" style="background-color: #3B8AB1; color: white;" data-date="${date}" data-presence-id="${presence.id}">
+                                    ✏️ Modifier
+                                </button>
+                                <button class="delete-btn px-3 py-1 rounded text-sm" style="background-color: #dc2626; color: white;" data-presence-id="${presence.id}">
+                                    🗑️ Supprimer
+                                </button>
+                            </div>
+                        `;
+                        mobileCardsContainer.appendChild(mobileCard);
+                    });
+
+                    dateSection.appendChild(mobileCardsContainer);
                     presencesContainer.appendChild(dateSection);
                 });
 
