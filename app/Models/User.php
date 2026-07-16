@@ -12,7 +12,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 
-#[Fillable(['role_id', 'name', 'email', 'password', 'first_login', 'classe_id', 'niveau_licence', 'profile_photo_path'])]
+#[Fillable(['role_id', 'name', 'email', 'password', 'first_login', 'needs_password_customization', 'classe_id', 'niveau_licence', 'profile_photo_path', 'is_active', 'statut_scolaire'])]
 #[Hidden(['password', 'remember_token'])]
 class User extends Authenticatable
 {
@@ -25,6 +25,33 @@ class User extends Authenticatable
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
             'first_login' => 'boolean',
+            'needs_password_customization' => 'boolean',
+            'is_active' => 'boolean',
+        ];
+    }
+
+    /**
+     * L'utilisateur doit obligatoirement définir un nouveau mot de passe.
+     */
+    public function mustCustomizePassword(): bool
+    {
+        return (bool) $this->needs_password_customization || (bool) $this->first_login;
+    }
+
+    public function parseNomPrenom(): array
+    {
+        $parts = preg_split('/\s+/', trim((string) $this->name), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+
+        if (count($parts) <= 1) {
+            return [
+                'prenom' => $parts[0] ?? '—',
+                'nom' => '—',
+            ];
+        }
+
+        return [
+            'prenom' => array_shift($parts),
+            'nom' => implode(' ', $parts),
         ];
     }
 
@@ -36,6 +63,21 @@ class User extends Authenticatable
     public function classe(): BelongsTo
     {
         return $this->belongsTo(Classe::class);
+    }
+
+    public function inscriptions(): HasMany
+    {
+        return $this->hasMany(Inscription::class, 'etudiant_id');
+    }
+
+    public function inscriptionPourAnnee(int $anneeScolaireId): ?Inscription
+    {
+        return $this->inscriptions()->where('annee_scolaire_id', $anneeScolaireId)->first();
+    }
+
+    public function isDiplome(): bool
+    {
+        return $this->statut_scolaire === 'diplome';
     }
 
     public function annonces(): HasMany
@@ -68,23 +110,40 @@ class User extends Authenticatable
         return $this->hasOne(Matiere::class, 'professeur_id');
     }
 
-    public function classeMatieres(): HasMany
+    public function matieresAsProfesseur(): HasMany
     {
-        return $this->hasMany(\Illuminate\Database\Eloquent\Model::class, 'professeur_id', 'id')->from('classe_matieres');
-    }
-
-    public function matieresAsProfesseur()
-    {
-        return $this->belongsToMany(Matiere::class, 'classe_matieres', 'professeur_id', 'matiere_id')
-            ->withPivot('classe_id')
-            ->withTimestamps();
+        return $this->hasMany(Matiere::class, 'professeur_id');
     }
 
     public function classesAsProfesseur()
     {
-        return $this->belongsToMany(Classe::class, 'classe_matieres', 'professeur_id', 'classe_id')
-            ->withPivot('matiere_id')
-            ->withTimestamps();
+        $matieres = $this->matieresAsProfesseur()->get();
+        $classeIds = collect();
+
+        foreach ($matieres as $matiere) {
+            $classes = Classe::where('filiere_id', $matiere->filiere_id)
+                ->where('niveau_licence', $matiere->niveau_licence)
+                ->pluck('id');
+            $classeIds = $classeIds->merge($classes);
+        }
+
+        return Classe::whereIn('id', $classeIds->unique())->get();
+    }
+
+    /**
+     * Récupère les matières associées à l'étudiant (selon sa classe)
+     */
+    public function matieres()
+    {
+        if (!$this->classe) {
+            return collect();
+        }
+        return $this->classe->matieres();
+    }
+
+    public function bulletins(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(Bulletin::class, 'etudiant_id');
     }
 
     public function isAdmin(): bool

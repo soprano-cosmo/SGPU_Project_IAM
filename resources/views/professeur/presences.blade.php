@@ -112,6 +112,9 @@
                         </tbody>
                     </table>
                 </div>
+                <div class="mt-6">
+                    {{ $historique->links() }}
+                </div>
             @else
                 <p class="text-gray-500 text-center py-8">Aucune présence enregistrée pour le moment.</p>
             @endif

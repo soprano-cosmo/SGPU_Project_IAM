@@ -21,12 +21,7 @@ class Matiere extends Model
         return $this->belongsTo(User::class, 'professeur_id');
     }
 
-    public function classes(): BelongsToMany
-    {
-        return $this->belongsToMany(Classe::class, 'classe_matieres')
-            ->withPivot('professeur_id')
-            ->withTimestamps();
-    }
+
 
     public function notes(): HasMany
     {

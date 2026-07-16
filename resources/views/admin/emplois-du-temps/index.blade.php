@@ -6,34 +6,110 @@
     <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <h1 class="text-3xl font-bold mb-8">Gestion des Emplois du Temps</h1>
 
-        <!-- Classe Selection -->
+        <!-- Section: Créer / Editer par classe -->
         <div class="bg-white p-6 rounded-lg shadow mb-8">
-            <label class="block text-gray-700 text-sm font-bold mb-2" for="classe-select">
-                Sélectionner une classe
-            </label>
-            <select id="classe-select" class="shadow appearance-none border rounded w-full py-2 px-3 text-gray-700 leading-tight focus:outline-none focus:shadow-outline">
-                <option value="">-- Choisir une classe --</option>
-                @foreach($classes as $classe)
-                    <option value="{{ $classe->id }}">{{ $classe->libelle }} ({{ $classe->filiere->libelle }})</option>
-                @endforeach
-            </select>
+            <h2 class="text-2xl font-bold mb-4">Ajouter des cours à une classe</h2>
+            <!-- Classe Selection -->
+            <div class="mb-6">
+                <label class="block text-gray-700 text-sm font-bold mb-2" for="classe-select">
+                    Sélectionner une classe
+                </label>
+                <select id="classe-select" class="shadow appearance-none border rounded w-full py-2 px-4 text-gray-700 leading-tight focus:outline-none focus:shadow-outline">
+                    <option value="">-- Choisir une classe --</option>
+                    @foreach($classes as $classe)
+                        <option value="{{ $classe->id }}">{{ $classe->libelle }} ({{ $classe->filiere->libelle }})</option>
+                    @endforeach
+                </select>
+            </div>
+
+            <!-- Timetable Grid -->
+            <div id="timetable-container" class="hidden">
+                <div class="bg-gray-50 rounded-lg p-6 mb-6">
+                    <table class="min-w-full divide-y divide-gray-200">
+                        <thead class="bg-gray-100">
+                            <tr>
+                                <th class="px-6 py-3 text-left text-xs font-medium text-gray-700 uppercase tracking-wider">Jour</th>
+                                <th class="px-6 py-3 text-left text-xs font-medium text-gray-700 uppercase tracking-wider">Cours</th>
+                            </tr>
+                        </thead>
+                        <tbody id="timetable-body" class="bg-white divide-y divide-gray-200">
+                            <!-- Will be populated by JS -->
+                        </tbody>
+                    </table>
+                </div>
+            </div>
         </div>
 
-        <!-- Timetable Grid -->
-        <div id="timetable-container" class="hidden">
-            <div class="bg-white rounded-lg shadow overflow-hidden mb-8">
-                <table class="min-w-full divide-y divide-gray-200">
-                    <thead class="bg-gray-50">
-                        <tr>
-                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Jour</th>
-                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Cours</th>
-                        </tr>
-                    </thead>
-                    <tbody id="timetable-body" class="bg-white divide-y divide-gray-200">
-                        <!-- Will be populated by JS -->
-                    </tbody>
-                </table>
-            </div>
+        <!-- Section: Vue globale groupée par classe -->
+        <div class="bg-white p-6 rounded-lg shadow">
+            <h2 class="text-2xl font-bold mb-6">Vue globale des emplois du temps (par classe)</h2>
+
+            @foreach($classes as $classe)
+                <div class="mb-10 border border-gray-200 rounded-lg overflow-hidden">
+                    <div class="bg-gradient-to-r from-blue-500 to-indigo-600 px-6 py-4">
+                        <h3 class="text-xl font-bold text-white">{{ $classe->libelle }} ({{ $classe->filiere->libelle }})</h3>
+                        <p class="text-blue-100 text-sm">{{ $classe->niveau_licence }}</p>
+                    </div>
+
+                    @if($classe->emploisDuTemps->isEmpty())
+                        <div class="p-8 text-center text-gray-500">Aucun cours enregistré pour cette classe.</div>
+                    @else
+                        @php
+                            $jours = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi'];
+                            $emploisParJour = $classe->emploisDuTemps->groupBy('jour');
+                        @endphp
+                        <div class="p-6">
+                            <table class="min-w-full divide-y divide-gray-200">
+                                <thead class="bg-gray-50">
+                                    <tr>
+                                        <th class="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">Jour</th>
+                                        <th class="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">Matière</th>
+                                        <th class="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">Professeur</th>
+                                        <th class="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">Horaires</th>
+                                        <th class="px-4 py-3 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">Salle</th>
+                                        <th class="px-4 py-3 text-right text-xs font-semibold text-gray-600 uppercase tracking-wider">Actions</th>
+                                    </tr>
+                                </thead>
+                                <tbody class="bg-white divide-y divide-gray-100">
+                                    @foreach($jours as $jour)
+                                        @if(isset($emploisParJour[$jour]))
+                                            @foreach($emploisParJour[$jour]->sortBy('heure_debut') as $emploi)
+                                                <tr class="hover:bg-gray-50">
+                                                    <td class="px-4 py-4 whitespace-nowrap text-sm font-semibold text-gray-900">{{ $jour }}</td>
+                                                    <td class="px-4 py-4 whitespace-nowrap text-sm text-gray-800">
+                                                        {{ $emploi->matiere->libelle }}
+                                                    </td>
+                                                    <td class="px-4 py-4 whitespace-nowrap text-sm text-gray-700">
+                                                        {{ $emploi->professeur->name ?? 'Non assigné' }}
+                                                    </td>
+                                                    <td class="px-4 py-4 whitespace-nowrap text-sm text-gray-700">
+                                                        {{ $emploi->heure_debut }} - {{ $emploi->heure_fin }}
+                                                    </td>
+                                                    <td class="px-4 py-4 whitespace-nowrap text-sm text-gray-700">
+                                                        {{ $emploi->salle ?? '-' }}
+                                                    </td>
+                                                    <td class="px-4 py-4 whitespace-nowrap text-right text-sm">
+                                                        <a href="{{ route('admin.emplois-du-temps.edit', $emploi) }}" class="text-blue-600 hover:text-blue-800 font-semibold mr-4">
+                                                            Modifier
+                                                        </a>
+                                                        <form action="{{ route('admin.emplois-du-temps.destroy', $emploi) }}" method="POST" class="inline">
+                                                            @csrf
+                                                            @method('DELETE')
+                                                            <button type="submit" class="text-red-600 hover:text-red-800 font-semibold" onclick="return confirm('Êtes-vous sûr de vouloir supprimer ce cours ?')">
+                                                                Supprimer
+                                                            </button>
+                                                        </form>
+                                                    </td>
+                                                </tr>
+                                            @endforeach
+                                        @endif
+                                    @endforeach
+                                </tbody>
+                            </table>
+                        </div>
+                    @endif
+                </div>
+            @endforeach
         </div>
     </div>
 
@@ -55,11 +131,11 @@
 
             try {
                 // Fetch matieres for selected classe
-                const matieresResponse = await fetch(`/admin/classe/${classeId}/matieres`);
+                const matieresResponse = await fetch(`{{ url('/admin/classe') }}/${classeId}/matieres`);
                 matieresDisponibles = await matieresResponse.json();
 
                 // Fetch current emploi du temps
-                const emploiResponse = await fetch(`/admin/classe/${classeId}/emploi-du-temps`);
+                const emploiResponse = await fetch(`{{ url('/admin/classe') }}/${classeId}/emploi-du-temps`);
                 const emploiDuTemps = await emploiResponse.json();
 
                 // Render timetable
@@ -101,13 +177,18 @@
                                 ${c.salle ? `| Salle: ${c.salle}` : ''}
                             </div>
                         </div>
-                        <form method="POST" action="/admin/emplois-du-temps/${c.id}" class="delete-form">
-                            @csrf
-                            @method('DELETE')
-                            <button type="submit" class="text-red-500 hover:text-red-700 font-medium">
-                                Supprimer
-                            </button>
-                        </form>
+                        <div class="flex items-center space-x-2">
+                            <a href="{{ url('/admin/emplois-du-temps') }}/${c.id}/edit" class="text-blue-600 hover:text-blue-800 font-semibold">
+                                Modifier
+                            </a>
+                            <form method="POST" action="{{ url('/admin/emplois-du-temps') }}/${c.id}" class="delete-form">
+                                @csrf
+                                @method('DELETE')
+                                <button type="submit" class="text-red-500 hover:text-red-700 font-medium" onclick="return confirm('Êtes-vous sûr de vouloir supprimer ce cours ?')">
+                                    Supprimer
+                                </button>
+                            </form>
+                        </div>
                     </div>
                 `;
             });
@@ -125,7 +206,7 @@
             return `
                 <div class="bg-gray-50 border border-gray-200 p-4 rounded-lg">
                     <h4 class="font-medium mb-3 text-gray-700">Ajouter un cours</h4>
-                    <form method="POST" action="/admin/emplois-du-temps">
+                    <form method="POST" action="{{ route('admin.emplois-du-temps.store') }}">
                         @csrf
                         <input type="hidden" name="classe_id" value="${classeId}">
                         <input type="hidden" name="jour" value="${jour}">

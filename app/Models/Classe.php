@@ -26,11 +26,13 @@ class Classe extends Model
         return $this->hasMany(User::class, 'classe_id');
     }
 
-    public function matieres(): BelongsToMany
+    /**
+     * Récupère toutes les matières associées à cette classe (même filière + même niveau licence)
+     */
+    public function matieres(): HasMany
     {
-        return $this->belongsToMany(Matiere::class, 'classe_matieres')
-            ->withPivot('professeur_id')
-            ->withTimestamps();
+        return $this->hasMany(Matiere::class, 'filiere_id', 'filiere_id')
+            ->where('niveau_licence', $this->niveau_licence);
     }
 
     public function emploisDuTemps(): HasMany

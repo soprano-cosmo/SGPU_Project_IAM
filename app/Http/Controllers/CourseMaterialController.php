@@ -2,9 +2,10 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Classe;
 use App\Models\CourseMaterial;
+use App\Models\Matiere;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 
 class CourseMaterialController extends Controller
@@ -13,19 +14,26 @@ class CourseMaterialController extends Controller
     public function create()
     {
         $professeur = auth()->user();
-        $assignments = DB::table('classe_matieres')
-            ->where('classe_matieres.professeur_id', $professeur->id)
-            ->join('classes', 'classe_matieres.classe_id', '=', 'classes.id')
-            ->join('matieres', 'classe_matieres.matiere_id', '=', 'matieres.id')
-            ->select(
-                'classe_matieres.*',
-                'classes.libelle as classe_libelle',
-                'classes.niveau_licence as classe_niveau',
-                'matieres.libelle as matiere_libelle',
-                'matieres.id as matiere_id',
-                'classes.id as classe_id'
-            )
-            ->get();
+        
+        // Récupérer toutes les matières du professeur et les classes correspondantes (même filière et niveau licence)
+        $matieres = Matiere::where('professeur_id', $professeur->id)->get();
+        $assignments = [];
+
+        foreach ($matieres as $matiere) {
+            $classes = Classe::where('filiere_id', $matiere->filiere_id)
+                ->where('niveau_licence', $matiere->niveau_licence)
+                ->get();
+            
+            foreach ($classes as $classe) {
+                $assignments[] = (object)[
+                    'classe_id' => $classe->id,
+                    'matiere_id' => $matiere->id,
+                    'classe_libelle' => $classe->libelle,
+                    'classe_niveau' => $classe->niveau_licence,
+                    'matiere_libelle' => $matiere->libelle,
+                ];
+            }
+        }
 
         return view('professeur.course-materials.create', compact('assignments'));
     }
@@ -41,20 +49,30 @@ class CourseMaterialController extends Controller
             'type' => 'required|in:file,link',
             'assignment_classe_id' => 'required|exists:classes,id',
             'assignment_matiere_id' => 'required|exists:matieres,id',
-            'file' => 'required_if:type,file|file|mimes:pdf,doc,docx,ppt,pptx,xls,xlsx,mp4,avi,mov|max:20480',
-            'link_url' => 'required_if:type,link|url|max:255',
+            'file' => [
+                'required_if:type,file',
+                'nullable',
+                'file',
+                'mimes:pdf,doc,docx,ppt,pptx,xls,xlsx,mp4,avi,mov',
+                'max:20480',
+            ],
+            'link_url' => [
+                'required_if:type,link',
+                'nullable',
+                'url',
+                'max:255',
+            ],
         ]);
 
-        // Security check: Ensure professor is assigned to this class/subject
-        $hasAssignment = DB::table('classe_matieres')
-            ->where('classe_matieres.professeur_id', $professeur->id)
-            ->where('classe_id', $request->assignment_classe_id)
-            ->where('matiere_id', $request->assignment_matiere_id)
-            ->exists();
-
-        if (!$hasAssignment) {
-            abort(403, 'Vous n\'êtes pas autorisé à ajouter un support pour cette combinaison classe/matière.');
-        }
+        // Security check: Ensure professor owns the matiere and classe matches filiere/niveau
+        $matiere = Matiere::where('id', $request->assignment_matiere_id)
+            ->where('professeur_id', $professeur->id)
+            ->firstOrFail();
+        
+        $classe = Classe::where('id', $request->assignment_classe_id)
+            ->where('filiere_id', $matiere->filiere_id)
+            ->where('niveau_licence', $matiere->niveau_licence)
+            ->firstOrFail();
 
         $courseMaterialData = [
             'title' => $request->title,
@@ -93,16 +111,139 @@ class CourseMaterialController extends Controller
     public function studentIndex()
     {
         $etudiant = auth()->user();
-        if (!$etudiant->classe_id) {
-            return view('etudiant.course-materials.index', ['courseMaterials' => collect()]);
+        if ($etudiant->classe_id) {
+            $courseMaterials = CourseMaterial::where('class_id', $etudiant->classe_id)
+                ->with('classe', 'subject', 'professor')
+                ->latest()
+                ->get();
+        } else {
+            $courseMaterials = collect();
         }
 
-        $courseMaterials = CourseMaterial::where('class_id', $etudiant->classe_id)
-            ->with('classe', 'subject', 'professor')
-            ->latest()
-            ->get();
-
         return view('etudiant.course-materials.index', compact('courseMaterials'));
+    }
+
+    // Show edit form for course material
+    public function edit(CourseMaterial $courseMaterial)
+    {
+        $professeur = auth()->user();
+
+        // Security check: Only owner or admin can edit
+        if ($professeur->id !== $courseMaterial->professor_id && !$professeur->isAdmin()) {
+            abort(403, 'Accès refusé.');
+        }
+
+        // Get assignments for the dropdown (same as create)
+        $matieres = Matiere::where('professeur_id', $professeur->id)->get();
+        $assignments = [];
+        foreach ($matieres as $matiere) {
+            $classes = Classe::where('filiere_id', $matiere->filiere_id)
+                ->where('niveau_licence', $matiere->niveau_licence)
+                ->get();
+            foreach ($classes as $classe) {
+                $assignments[] = (object)[
+                    'classe_id' => $classe->id,
+                    'matiere_id' => $matiere->id,
+                    'classe_libelle' => $classe->libelle,
+                    'classe_niveau' => $classe->niveau_licence,
+                    'matiere_libelle' => $matiere->libelle,
+                ];
+            }
+        }
+
+        return view('professeur.course-materials.edit', compact('courseMaterial', 'assignments'));
+    }
+
+    // Update course material in database
+    public function update(Request $request, CourseMaterial $courseMaterial)
+    {
+        $professeur = auth()->user();
+
+        // Security check: Only owner or admin can update
+        if ($professeur->id !== $courseMaterial->professor_id && !$professeur->isAdmin()) {
+            abort(403, 'Accès refusé.');
+        }
+
+        $request->validate([
+            'title' => 'required|string|max:255',
+            'comment' => 'nullable|string',
+            'type' => 'required|in:file,link',
+            'assignment_classe_id' => 'required|exists:classes,id',
+            'assignment_matiere_id' => 'required|exists:matieres,id',
+            'file' => [
+                'nullable',
+                'file',
+                'mimes:pdf,doc,docx,ppt,pptx,xls,xlsx,mp4,avi,mov',
+                'max:20480',
+            ],
+            'link_url' => [
+                'nullable',
+                'url',
+                'max:255',
+            ],
+        ]);
+
+        // Security check: Ensure professor owns the matiere and classe matches
+        $matiere = Matiere::where('id', $request->assignment_matiere_id)
+            ->where(function ($q) use ($professeur) {
+                $q->where('professeur_id', $professeur->id);
+            })
+            ->firstOrFail();
+
+        $classe = Classe::where('id', $request->assignment_classe_id)
+            ->where('filiere_id', $matiere->filiere_id)
+            ->where('niveau_licence', $matiere->niveau_licence)
+            ->firstOrFail();
+
+        $courseMaterialData = [
+            'title' => $request->title,
+            'comment' => $request->comment,
+            'type' => $request->type,
+            'class_id' => $request->assignment_classe_id,
+            'subject_id' => $request->assignment_matiere_id,
+        ];
+
+        if ($request->type === 'file' && $request->hasFile('file')) {
+            // Delete old file if exists
+            if ($courseMaterial->file_path) {
+                Storage::disk('public')->delete($courseMaterial->file_path);
+            }
+            // Store new file
+            $filePath = $request->file('file')->store('course-materials', 'public');
+            $courseMaterialData['file_path'] = $filePath;
+            $courseMaterialData['link_url'] = null;
+        } elseif ($request->type === 'link') {
+            // Delete old file if was file type before
+            if ($courseMaterial->file_path) {
+                Storage::disk('public')->delete($courseMaterial->file_path);
+                $courseMaterialData['file_path'] = null;
+            }
+            $courseMaterialData['link_url'] = $request->link_url;
+        }
+
+        $courseMaterial->update($courseMaterialData);
+
+        return redirect()->route('professeur.course-materials.index')->with('success', 'Support de cours mis à jour avec succès !');
+    }
+
+    // Delete course material
+    public function destroy(CourseMaterial $courseMaterial)
+    {
+        $professeur = auth()->user();
+
+        // Security check: Only owner or admin can delete
+        if ($professeur->id !== $courseMaterial->professor_id && !$professeur->isAdmin()) {
+            abort(403, 'Accès refusé.');
+        }
+
+        // Delete file from storage if exists
+        if ($courseMaterial->file_path) {
+            Storage::disk('public')->delete($courseMaterial->file_path);
+        }
+
+        $courseMaterial->delete();
+
+        return redirect()->route('professeur.course-materials.index')->with('success', 'Support de cours supprimé avec succès !');
     }
 
     // Download file (with security check)

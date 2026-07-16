@@ -8,22 +8,17 @@ use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
 {
-    /**
-     * Register any application services.
-     */
     public function register(): void
     {
         //
     }
 
-    /**
-     * Bootstrap any application services.
-     */
     public function boot(): void
     {
         View::composer('*', function ($view) {
             $currentSchoolYear = AnneeScolaire::where('actif', true)->first();
-            $view->with('currentSchoolYear', $currentSchoolYear);
+            $allSchoolYears = AnneeScolaire::orderByDesc('date_debut')->get();
+            $view->with(compact('currentSchoolYear', 'allSchoolYears'));
         });
     }
 }

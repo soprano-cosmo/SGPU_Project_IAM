@@ -16,7 +16,7 @@ class CourseMaterial extends Model
 
     public function classe(): BelongsTo
     {
-        return $this->belongsTo(Classe::class);
+        return $this->belongsTo(Classe::class, 'class_id');
     }
 
     public function subject(): BelongsTo

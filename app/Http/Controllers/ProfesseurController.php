@@ -2,8 +2,10 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\AnneeScolaire;
 use App\Models\Annonce;
 use App\Models\Classe;
+use App\Models\EmploiDuTemps;
 use App\Models\Matiere;
 use App\Models\Note;
 use App\Models\Presence;
@@ -15,7 +17,7 @@ class ProfesseurController extends Controller
     public function dashboard()
     {
         $professeur = auth()->user();
-        $classes = $professeur->classesAsProfesseur()->get();
+        $classes = $professeur->classesAsProfesseur(); // Déjà une Collection !
         $matieres = $professeur->matieresAsProfesseur()->get();
         $annonces = Annonce::latest()->get();
 
@@ -26,22 +28,119 @@ class ProfesseurController extends Controller
     {
         $professeur = auth()->user();
         
-        // Récupérer toutes les affectations classe-matière du professeur
-        $assignments = DB::table('classe_matieres')
-            ->where('classe_matieres.professeur_id', $professeur->id)
-            ->join('classes', 'classe_matieres.classe_id', '=', 'classes.id')
-            ->join('matieres', 'classe_matieres.matiere_id', '=', 'matieres.id')
-            ->select(
-                'classe_matieres.*',
-                'classes.libelle as classe_libelle',
-                'classes.niveau_licence as classe_niveau',
-                'matieres.libelle as matiere_libelle',
-                'matieres.id as matiere_id',
-                'classes.id as classe_id'
-            )
+        // Récupérer toutes les matières du professeur et les classes correspondantes (même filière et niveau licence)
+        $matieres = Matiere::where('professeur_id', $professeur->id)->get();
+        $assignments = [];
+
+        foreach ($matieres as $matiere) {
+            $classes = Classe::where('filiere_id', $matiere->filiere_id)
+                ->where('niveau_licence', $matiere->niveau_licence)
+                ->get();
+            
+            foreach ($classes as $classe) {
+                $assignments[] = (object)[
+                    'classe_id' => $classe->id,
+                    'matiere_id' => $matiere->id,
+                    'classe_libelle' => $classe->libelle,
+                    'classe_niveau' => $classe->niveau_licence,
+                    'matiere_libelle' => $matiere->libelle,
+                ];
+            }
+        }
+
+        // Récupérer l'historique des notes de ce professeur avec les relations
+        $notesHistory = $professeur->notesAsProfesseur()
+            ->with(['etudiant', 'matiere'])
+            ->latest()
             ->get();
 
-        return view('professeur.notes', compact('assignments'));
+        return view('professeur.notes', compact('assignments', 'notesHistory'));
+    }
+
+    public function structuredNotes()
+    {
+        $niveaux = ['L1', 'L2', 'L3'];
+        return view('professeur.structured-notes', compact('niveaux'));
+    }
+
+    // API: Récupérer les niveaux disponibles pour le professeur
+    public function getAvailableNiveaux()
+    {
+        $professeur = auth()->user();
+        $matieres = Matiere::where('professeur_id', $professeur->id)->get();
+        $niveaux = $matieres->pluck('niveau_licence')->unique()->values();
+        return response()->json($niveaux);
+    }
+
+    // API: Récupérer les classes par niveau pour ce professeur
+    public function getClassesByNiveau($niveau)
+    {
+        $professeur = auth()->user();
+        
+        // Get all matieres of professor for this niveau
+        $matieres = Matiere::where('professeur_id', $professeur->id)
+            ->where('niveau_licence', $niveau)
+            ->get();
+        
+        // Get unique classe IDs from these matieres (same filiere and niveau)
+        $classeIds = collect();
+        foreach ($matieres as $matiere) {
+            $classes = Classe::where('filiere_id', $matiere->filiere_id)
+                ->where('niveau_licence', $niveau)
+                ->pluck('id');
+            $classeIds = $classeIds->merge($classes);
+        }
+        $classeIds = $classeIds->unique();
+        
+        $classes = Classe::whereIn('id', $classeIds)->get();
+        return response()->json($classes);
+    }
+
+    // API: Récupérer les matières par classe pour ce professeur
+    public function getMatieresByClasse($classeId)
+    {
+        $professeur = auth()->user();
+        $classe = Classe::findOrFail($classeId);
+        
+        $matieres = Matiere::where('professeur_id', $professeur->id)
+            ->where('filiere_id', $classe->filiere_id)
+            ->where('niveau_licence', $classe->niveau_licence)
+            ->get();
+        
+        return response()->json($matieres);
+    }
+
+    // API: Récupérer les notes des étudiants pour une matière et une classe
+    public function getNotesByClasseAndMatiere($classeId, $matiereId)
+    {
+        $professeur = auth()->user();
+        
+        // SECURITY CHECKS
+        $matiere = Matiere::where('id', $matiereId)
+            ->where('professeur_id', $professeur->id)
+            ->firstOrFail();
+        
+        $classe = Classe::where('id', $classeId)
+            ->where('filiere_id', $matiere->filiere_id)
+            ->where('niveau_licence', $matiere->niveau_licence)
+            ->firstOrFail();
+        
+        // Get students in the class with their notes for this matiere
+        $etudiants = \App\Models\User::whereHas('role', function($q) {
+            $q->where('name', 'etudiant');
+        })
+        ->where('classe_id', $classeId)
+        ->with(['notesAsEtudiant' => function($q) use ($matiereId) {
+            $q->where('matiere_id', $matiereId);
+        }])
+        ->orderBy('name')
+        ->get();
+        
+        return response()->json([
+            'classe' => $classe,
+            'matiere' => $matiere,
+            'etudiants' => $etudiants
+        ]);
     }
 
     // API endpoint: get etudiants and matiere info for a selected assignment (classe + matiere)
@@ -49,20 +148,15 @@ class ProfesseurController extends Controller
     {
         $professeur = auth()->user();
 
-        // SECURITY CHECK: Ensure professor is assigned to this classe + matiere
-        $hasAssignment = DB::table('classe_matieres')
-            ->where('classe_matieres.professeur_id', $professeur->id)
-            ->where('classe_id', $classeId)
-            ->where('matiere_id', $matiereId)
-            ->exists();
-
-        if (!$hasAssignment) {
-            abort(403, 'Accès refusé.');
-        }
-
-        // Get classe and matiere info
-        $classe = Classe::findOrFail($classeId);
-        $matiere = Matiere::findOrFail($matiereId);
+        // SECURITY CHECK: Ensure professor owns the matiere and classe matches filiere/niveau
+        $matiere = Matiere::where('id', $matiereId)
+            ->where('professeur_id', $professeur->id)
+            ->firstOrFail();
+        
+        $classe = Classe::where('id', $classeId)
+            ->where('filiere_id', $matiere->filiere_id)
+            ->where('niveau_licence', $matiere->niveau_licence)
+            ->firstOrFail();
 
         // Get students in this class
         $etudiants = $classe->etudiants()
@@ -96,19 +190,19 @@ class ProfesseurController extends Controller
             'etudiant_id' => 'required|exists:users,id',
             'valeur' => 'required|numeric|min:0|max:20',
             'type' => 'required|in:interrogation,devoir,semestre',
+            'semestre' => 'required|integer',
             'commentaire' => 'nullable|string',
         ]);
 
-        // SECURITY CHECK 1: Ensure professor is assigned to this classe + matiere combination
-        $hasAssignment = DB::table('classe_matieres')
-            ->where('classe_matieres.professeur_id', $professeur->id)
-            ->where('classe_id', $request->assignment_classe_id)
-            ->where('matiere_id', $request->assignment_matiere_id)
-            ->exists();
-
-        if (!$hasAssignment) {
-            abort(403, 'Vous n\'êtes pas autorisé à ajouter une note pour cette combinaison classe/matière.');
-        }
+        // SECURITY CHECK 1: Ensure professor owns the matiere and classe matches filiere/niveau
+        $matiere = Matiere::where('id', $request->assignment_matiere_id)
+            ->where('professeur_id', $professeur->id)
+            ->firstOrFail();
+        
+        $classe = Classe::where('id', $request->assignment_classe_id)
+            ->where('filiere_id', $matiere->filiere_id)
+            ->where('niveau_licence', $matiere->niveau_licence)
+            ->firstOrFail();
 
         // SECURITY CHECK 2: Ensure the student is actually in the selected class
         $etudiant = \App\Models\User::findOrFail($request->etudiant_id);
@@ -116,15 +210,23 @@ class ProfesseurController extends Controller
             abort(403, 'Cet étudiant n\'est pas dans la classe sélectionnée.');
         }
 
-        // Get classe and matiere to auto-fill niveau_licence
-        $classe = Classe::findOrFail($request->assignment_classe_id);
-        $matiere = Matiere::findOrFail($request->assignment_matiere_id);
+        // SECURITY CHECK 3: Validate semestre matches niveau_licence
+        $validSemestres = [
+            'L1' => [1, 2],
+            'L2' => [3, 4],
+            'L3' => [5, 6],
+        ];
+        if (!in_array($request->semestre, $validSemestres[$classe->niveau_licence] ?? [])) {
+            abort(403, 'Semestre invalide pour ce niveau de licence.');
+        }
 
         Note::create([
             'etudiant_id' => $request->etudiant_id,
             'matiere_id' => $request->assignment_matiere_id,
             'professeur_id' => $professeur->id,
+            'annee_scolaire_id' => $classe->annee_scolaire_id ?? AnneeScolaire::active()?->id,
             'niveau_licence' => $classe->niveau_licence,
+            'semestre' => $request->semestre,
             'valeur' => $request->valeur,
             'type' => $request->type,
             'commentaire' => $request->commentaire,
@@ -137,27 +239,32 @@ class ProfesseurController extends Controller
     {
         $professeur = auth()->user();
         
-        // Récupérer toutes les affectations classe-matière du professeur
-        $assignments = DB::table('classe_matieres')
-            ->where('classe_matieres.professeur_id', $professeur->id)
-            ->join('classes', 'classe_matieres.classe_id', '=', 'classes.id')
-            ->join('matieres', 'classe_matieres.matiere_id', '=', 'matieres.id')
-            ->select(
-                'classe_matieres.*',
-                'classes.libelle as classe_libelle',
-                'classes.niveau_licence as classe_niveau',
-                'matieres.libelle as matiere_libelle',
-                'matieres.id as matiere_id',
-                'classes.id as classe_id'
-            )
-            ->get();
+        // Récupérer toutes les matières du professeur et les classes correspondantes (même filière et niveau licence)
+        $matieres = Matiere::where('professeur_id', $professeur->id)->get();
+        $assignments = [];
+
+        foreach ($matieres as $matiere) {
+            $classes = Classe::where('filiere_id', $matiere->filiere_id)
+                ->where('niveau_licence', $matiere->niveau_licence)
+                ->get();
+            
+            foreach ($classes as $classe) {
+                $assignments[] = (object)[
+                    'classe_id' => $classe->id,
+                    'matiere_id' => $matiere->id,
+                    'classe_libelle' => $classe->libelle,
+                    'classe_niveau' => $classe->niveau_licence,
+                    'matiere_libelle' => $matiere->libelle,
+                ];
+            }
+        }
         
         // Récupérer l'historique des présences du professeur
         $historique = Presence::where('professeur_id', $professeur->id)
             ->with('etudiant', 'classe', 'matiere')
             ->latest('date')
-            ->take(50)
-            ->get();
+            ->orderBy('created_at', 'desc')
+            ->paginate(50);
 
         return view('professeur.presences', compact('assignments', 'historique'));
     }
@@ -166,10 +273,10 @@ class ProfesseurController extends Controller
     public function getMatieresForClasse(Classe $classe)
     {
         $professeur = auth()->user();
-        $matieres = Matiere::whereHas('classes', function ($query) use ($classe, $professeur) {
-            $query->where('classes.id', $classe->id)
-                  ->where('classe_matieres.professeur_id', $professeur->id);
-        })->get();
+        $matieres = Matiere::where('professeur_id', $professeur->id)
+            ->where('filiere_id', $classe->filiere_id)
+            ->where('niveau_licence', $classe->niveau_licence)
+            ->get();
 
         return response()->json($matieres);
     }
@@ -200,16 +307,15 @@ class ProfesseurController extends Controller
             'presences' => 'required|array',
         ]);
 
-        // SECURITY CHECK 1: Ensure professor is assigned to classe + matiere
-        $hasAssignment = DB::table('classe_matieres')
-            ->where('classe_matieres.professeur_id', $professeur->id)
-            ->where('classe_id', $request->assignment_classe_id)
-            ->where('matiere_id', $request->assignment_matiere_id)
-            ->exists();
-
-        if (!$hasAssignment) {
-            abort(403, 'Vous n\'êtes pas autorisé à enregistrer des présences pour cette combinaison classe/matière.');
-        }
+        // SECURITY CHECK 1: Ensure professor owns the matiere and classe matches filiere/niveau
+        $matiere = Matiere::where('id', $request->assignment_matiere_id)
+            ->where('professeur_id', $professeur->id)
+            ->firstOrFail();
+        
+        $classe = Classe::where('id', $request->assignment_classe_id)
+            ->where('filiere_id', $matiere->filiere_id)
+            ->where('niveau_licence', $matiere->niveau_licence)
+            ->firstOrFail();
 
         $dateAujourdhui = now()->format('Y-m-d');
 
@@ -237,5 +343,23 @@ class ProfesseurController extends Controller
         }
 
         return redirect()->route('professeur.presences')->with('success', 'Présences enregistrées avec succès.');
+    }
+
+    public function emploiDuTemps()
+    {
+        $professeur = auth()->user();
+        
+        $emplois = EmploiDuTemps::where('professeur_id', $professeur->id)
+            ->with(['classe', 'matiere'])
+            ->get();
+        
+        $jours = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi'];
+        $emploisParJour = [];
+        
+        foreach ($jours as $jour) {
+            $emploisParJour[$jour] = $emplois->where('jour', $jour)->sortBy('heure_debut');
+        }
+        
+        return view('professeur.emploi-du-temps', compact('emploisParJour', 'jours'));
     }
 }

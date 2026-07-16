@@ -1,38 +1,49 @@
 @extends('layouts.app')
 
-@section('title', 'Modifier une année scolaire')
+@section('title', 'Modifier année scolaire')
 
 @section('content')
-    <div class="max-w-2xl mx-auto px-4 sm:px-6 lg:px-8">
-        <h1 class="text-3xl font-bold mb-8">Modifier une année scolaire</h1>
-
-        <div class="bg-white p-6 rounded-lg shadow">
-            <form method="POST" action="{{ route('admin.annees-scolaires.update', $anneeScolaire) }}">
-                @csrf
-                @method('PUT')
-                <div class="mb-4">
-                    <label class="block text-gray-700 text-sm font-bold mb-2" for="libelle">Libellé</label>
-                    <input class="shadow appearance-none border rounded w-full py-2 px-3 text-gray-700 leading-tight focus:outline-none focus:shadow-outline" id="libelle" type="text" name="libelle" value="{{ $anneeScolaire->libelle }}" required>
-                </div>
-                <div class="mb-4">
-                    <label class="block text-gray-700 text-sm font-bold mb-2" for="date_debut">Date de début</label>
-                    <input class="shadow appearance-none border rounded w-full py-2 px-3 text-gray-700 leading-tight focus:outline-none focus:shadow-outline" id="date_debut" type="date" name="date_debut" value="{{ $anneeScolaire->date_debut->format('Y-m-d') }}" required>
-                </div>
-                <div class="mb-4">
-                    <label class="block text-gray-700 text-sm font-bold mb-2" for="date_fin">Date de fin</label>
-                    <input class="shadow appearance-none border rounded w-full py-2 px-3 text-gray-700 leading-tight focus:outline-none focus:shadow-outline" id="date_fin" type="date" name="date_fin" value="{{ $anneeScolaire->date_fin->format('Y-m-d') }}" required>
-                </div>
-                <div class="mb-4">
-                    <label class="flex items-center">
-                        <input type="checkbox" name="actif" class="mr-2" {{ $anneeScolaire->actif ? 'checked' : '' }}>
-                        <span class="text-gray-700 text-sm font-bold">Actif</span>
-                    </label>
-                </div>
-                <div class="flex items-center justify-between">
-                    <a href="{{ route('admin.annees-scolaires') }}" class="inline-block align-baseline font-bold text-sm text-gray-500 hover:text-gray-800">Annuler</a>
-                    <button class="bg-blue-500 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded focus:outline-none focus:shadow-outline" type="submit">Mettre à jour</button>
-                </div>
-            </form>
-        </div>
+<div class="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8">
+    <div class="mb-8">
+        <h1 class="text-2xl sm:text-3xl font-extrabold text-primary">Modifier — {{ $anneeScolaire->libelle }}</h1>
+        @if($anneeScolaire->actif)
+            <p class="mt-2 text-sm text-green-700 font-semibold">Cette année est active. Le statut d'activation ne peut être modifié ici (utilisez la transition).</p>
+        @endif
     </div>
+
+    <form method="POST" action="{{ route('admin.annees-scolaires.update', $anneeScolaire) }}"
+          class="bg-white border border-primary/10 rounded-xl p-6 space-y-5">
+        @csrf
+        @method('PUT')
+
+        <div>
+            <label class="block text-sm font-semibold text-primary mb-2">Libellé</label>
+            <input type="text" name="libelle" value="{{ old('libelle', $anneeScolaire->libelle) }}" required
+                   class="w-full border-2 border-secondary/30 rounded-lg px-3 py-2.5 text-primary focus:border-secondary focus:outline-none">
+            @error('libelle') <p class="text-red-600 text-sm mt-1">{{ $message }}</p> @enderror
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+                <label class="block text-sm font-semibold text-primary mb-2">Date de début</label>
+                <input type="date" name="date_debut" value="{{ old('date_debut', $anneeScolaire->date_debut->format('Y-m-d')) }}" required
+                       class="w-full border-2 border-secondary/30 rounded-lg px-3 py-2.5 text-primary focus:border-secondary focus:outline-none">
+            </div>
+            <div>
+                <label class="block text-sm font-semibold text-primary mb-2">Date de fin</label>
+                <input type="date" name="date_fin" value="{{ old('date_fin', $anneeScolaire->date_fin->format('Y-m-d')) }}" required
+                       class="w-full border-2 border-secondary/30 rounded-lg px-3 py-2.5 text-primary focus:border-secondary focus:outline-none">
+            </div>
+        </div>
+
+        <div class="flex gap-3">
+            <button type="submit" class="px-5 py-2.5 bg-secondary hover:bg-secondary-dark text-white font-semibold rounded-lg transition">
+                Enregistrer
+            </button>
+            <a href="{{ route('admin.annees-scolaires') }}" class="px-5 py-2.5 bg-accent hover:bg-accent-dark text-primary font-semibold rounded-lg transition">
+                Annuler
+            </a>
+        </div>
+    </form>
+</div>
 @endsection

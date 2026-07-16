@@ -8,6 +8,7 @@ use App\Models\Classe;
 use App\Models\EmploiDuTemps;
 use App\Models\Filiere;
 use App\Models\Matiere;
+use App\Models\Note;
 use App\Models\Presence;
 use App\Models\Role;
 use App\Models\User;
@@ -29,7 +30,28 @@ class AdminController extends Controller
     public function users()
     {
         $users = User::with('role', 'classe')->get();
-        return view('admin.users.index', compact('users'));
+        $roles = Role::all();
+        return view('admin.users.index', compact('users', 'roles'));
+    }
+
+    public function getUsers(Request $request)
+    {
+        $query = User::with('role', 'classe');
+
+        if ($request->has('role_id') && $request->role_id) {
+            $query->where('role_id', $request->role_id);
+        }
+
+        if ($request->has('search') && $request->search) {
+            $searchTerm = trim($request->search);
+            $query->where(function($q) use ($searchTerm) {
+                $q->where('name', 'LIKE', '%' . $searchTerm . '%')
+                  ->orWhere('email', 'LIKE', '%' . $searchTerm . '%');
+            });
+        }
+
+        $users = $query->get();
+        return response()->json($users);
     }
 
     public function createUser()
@@ -106,6 +128,14 @@ class AdminController extends Controller
     {
         $user->delete();
         return redirect()->route('admin.users')->with('success', 'Utilisateur supprimé avec succès.');
+    }
+
+    public function toggleActive(User $user)
+    {
+        $user->update([
+            'is_active' => !$user->is_active,
+        ]);
+        return redirect()->route('admin.users')->with('success', 'Statut de l\'utilisateur mis à jour avec succès.');
     }
 
     public function filieres()
@@ -472,10 +502,46 @@ class AdminController extends Controller
 
     public function notesEtudiants()
     {
-        $etudiants = User::whereHas('role', function ($q) {
-            $q->where('name', 'etudiant');
-        })->with('classe', 'notesAsEtudiant.matiere', 'notesAsEtudiant.professeur')->get();
-        return view('admin.notes-etudiants', compact('etudiants'));
+        // Get all semesters present in notes (distinct values)
+        $semestres = Note::select('semestre')->distinct()->orderBy('semestre')->pluck('semestre');
+        return view('admin.notes-etudiants', compact('semestres'));
+    }
+
+    // API endpoint: get classes that have notes for a given semester
+    public function getClassesBySemestre($semestre)
+    {
+        $classes = Classe::whereHas('etudiants.notesAsEtudiant', function($query) use ($semestre) {
+            $query->where('semestre', $semestre);
+        })->with('filiere')->get(['id', 'libelle', 'filiere_id']);
+        
+        return response()->json($classes);
+    }
+
+    // API endpoint: get matieres taught in a given class for a given semester that have notes
+    public function getMatieresByClasseAndSemestre($classeId, $semestre)
+    {
+        $matieres = Matiere::whereHas('notes', function($query) use ($classeId, $semestre) {
+            $query->where('semestre', $semestre)
+                  ->whereHas('etudiant', function($q) use ($classeId) {
+                      $q->where('classe_id', $classeId);
+                  });
+        })->get(['id', 'libelle']);
+        
+        return response()->json($matieres);
+    }
+
+    // API endpoint: get actual notes for selected classe, matiere, and semestre
+    public function getNotesByClasseMatiereSemestre($classeId, $matiereId, $semestre)
+    {
+        $notes = Note::where('matiere_id', $matiereId)
+                    ->where('semestre', $semestre)
+                    ->whereHas('etudiant', function($query) use ($classeId) {
+                        $query->where('classe_id', $classeId);
+                    })
+                    ->with(['etudiant', 'professeur'])
+                    ->get();
+        
+        return response()->json($notes);
     }
 
     public function anneeScolaires()
@@ -556,11 +622,35 @@ class AdminController extends Controller
 
     public function presences()
     {
-        $presences = Presence::with('etudiant', 'classe', 'matiere', 'professeur')
-            ->latest('date')
-            ->paginate(50);
+        $classes = Classe::all();
+        return view('admin.presences.index', compact('classes'));
+    }
 
-        return view('admin.presences.index', compact('presences'));
+    // API endpoint: get all classes
+    public function getClasses()
+    {
+        $classes = Classe::with('filiere')->get();
+        return response()->json($classes);
+    }
+
+    // API endpoint: get matieres for a specific class
+    public function getMatieresForClass(Classe $classe)
+    {
+        $matieres = $classe->matieres;
+        return response()->json($matieres);
+    }
+
+    // API endpoint: get presences grouped by date for a class and matiere
+    public function getPresencesByClasseAndMatiere(Classe $classe, Matiere $matiere)
+    {
+        $presences = Presence::with('etudiant', 'classe', 'matiere', 'professeur')
+            ->where('classe_id', $classe->id)
+            ->where('matiere_id', $matiere->id)
+            ->orderBy('date', 'desc')
+            ->get()
+            ->groupBy('date');
+
+        return response()->json($presences);
     }
 
     public function editPresence(Presence $presence)
@@ -571,13 +661,61 @@ class AdminController extends Controller
     public function updatePresence(Request $request, Presence $presence)
     {
         $request->validate([
-            'statut' => 'required|in:present,absent',
+            'statut' => 'required|in:present,absent,retard',
         ]);
 
         $presence->update([
             'statut' => $request->statut,
         ]);
 
+        if ($request->expectsJson()) {
+            return response()->json(['success' => true, 'presence' => $presence->load(['etudiant', 'classe', 'matiere', 'professeur'])]);
+        }
+
         return redirect()->route('admin.presences')->with('success', 'Présence mise à jour avec succès.');
+    }
+
+    public function destroyPresence(Presence $presence)
+    {
+        $presence->delete();
+
+        if (request()->expectsJson()) {
+            return response()->json(['success' => true]);
+        }
+
+        return redirect()->route('admin.presences')->with('success', 'Présence supprimée avec succès.');
+    }
+
+    public function editNote(Note $note)
+    {
+        return view('admin.notes.edit', compact('note'));
+    }
+
+    public function updateNote(Request $request, Note $note)
+    {
+        $request->validate([
+            'valeur' => 'required|numeric|min:0|max:20',
+            'type' => 'required|in:devoir,examen,interrogation,projet',
+            'commentaire' => 'nullable|string',
+        ]);
+
+        $note->update($request->only(['valeur', 'type', 'commentaire']));
+
+        if ($request->expectsJson()) {
+            return response()->json(['success' => true, 'note' => $note->load(['etudiant', 'professeur'])]);
+        }
+
+        return redirect()->route('admin.notes-etudiants')->with('success', 'Note mise à jour avec succès.');
+    }
+
+    public function destroyNote(Note $note)
+    {
+        $note->delete();
+
+        if (request()->expectsJson()) {
+            return response()->json(['success' => true]);
+        }
+
+        return redirect()->route('admin.notes-etudiants')->with('success', 'Note supprimée avec succès.');
     }
 }
